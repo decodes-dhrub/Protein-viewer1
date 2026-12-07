@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Protein Viewer</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script>window.addEventListener("error",function(e){if(e.message&&e.message.indexOf("ResizeObserver loop")>-1){e.stopImmediatePropagation();e.preventDefault()}});</script>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--text:#1b1f24;--muted:#667085;--line:#d9dde3;--accent:#2563eb;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1318;--panel:#1a2029;--text:#e8ecf1;--muted:#98a2b3;--line:#2c3541;--accent:#5b8def;color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+header{background:var(--panel);border-bottom:1px solid var(--line);padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+h1{font-size:16px;margin:0 8px 0 0}
+input,select,button{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:40px}
+input[type=text]{width:110px}
+button{cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.on{border-color:var(--accent);color:var(--accent)}
+#wrap{position:relative;flex:1;min-height:0}
+#viewer{position:absolute;inset:0}
+#status{position:absolute;left:10px;bottom:10px;right:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px;color:var(--muted);pointer-events:none}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+label.file{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;padding:0 10px;min-height:40px;cursor:pointer;background:var(--bg)}
+label.file input{display:none}
+
+nav{display:flex;gap:6px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto}
+nav button{flex:none}
+nav button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+#stbar{display:flex;flex-wrap:wrap;gap:8px;padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--line);align-items:center}
+.panel{display:none;flex:1;min-height:0;overflow:auto;padding:12px}
+body[data-t=seq] #p-seq,body[data-t=prot] #p-prot,body[data-t=lab] #p-lab{display:block}
+body:not([data-t=v]) header,body:not([data-t=v]) #stbar,body:not([data-t=v]) #wrap{display:none}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.card h2{font-size:15px;margin:0 0 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:8px}
+.grid label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:3px}
+.grid input{width:100%}
+textarea{width:100%;min-height:110px;font:13px monospace;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px}
+.out{white-space:pre-wrap;word-break:break-all;font:13px/1.5 ui-monospace,monospace;margin-top:8px}
+.hint{font-size:12px;color:var(--muted);margin:4px 0}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+
+#ctl{display:flex;flex-wrap:wrap;gap:8px;width:100%}
+#tog{display:none}
+html,body{height:100dvh}
+body{overflow:auto}
+#wrap{min-height:260px}
+@media (max-width:820px){
+  #tog{display:inline-block}
+  #ctl.closed,#stbar.closed{display:none}
+  header{padding:6px 12px}
+}
+@media (max-height:520px){#nav{padding:4px 12px}header{padding:4px 12px}}
+</style>
+</head>
+<body data-t="v">
+<header>
+  <h1>Protein Viewer</h1>
+  <span id="net" style="font-size:12px;color:var(--muted)"></span>
+  <button id="tog" style="margin-left:auto">☰ Tools</button>
+  <div id="ctl">
+  <div class="row">
+    <input id="pdb" type="text" placeholder="PDB ID" value="1CRN" maxlength="8" autocapitalize="characters">
+    <button class="primary" id="goPdb">Load PDB</button>
+  </div>
+  <div class="row">
+    <input id="uni" type="text" placeholder="UniProt" maxlength="12" autocapitalize="characters">
+    <button id="goAf">AlphaFold</button>
+  </div>
+  <select id="saved" title="Saved for offline"><option value="">Saved (offline)…</option></select>
+  <label class="file">Open file<input id="file" type="file" accept=".pdb,.cif,.mmcif,.ent,.sdf,.mol2,.xyz"></label>
+  <div class="row">
+    <select id="style">
+      <option value="cartoon">Cartoon</option>
+      <option value="stick">Sticks</option>
+      <option value="sphere">Spheres</option>
+      <option value="line">Lines</option>
+      <option value="surface">Surface</option>
+    </select>
+    <select id="color">
+      <option value="spectrum">Rainbow (N→C)</option>
+      <option value="chain">By chain</option>
+      <option value="ss">Secondary structure</option>
+      <option value="plddt">pLDDT / B-factor</option>
+      <option value="element">By element</option>
+    </select>
+    <button id="lig">Ligands</button>
+    <button id="spin">Spin</button>
+    <button id="reset">Reset</button>
+    <button id="shot">PNG</button>
+  </div>
+</div>
+</header>
+<nav id="nav"><button data-t="v" class="on">Viewer</button><button data-t="seq">Sequence</button><button data-t="prot">Protein</button><button data-t="lab">Lab</button></nav>
+<div id="stbar" class="ctlx"><button id="meas">Measure</button><button id="mclr">Clear</button>
+<label class="file">2nd structure<input id="file2" type="file" accept=".pdb,.cif,.mmcif,.ent"></label><button id="align">Align</button></div>
+<div id="wrap"><div id="viewer"></div><div id="status">Loading viewer…</div></div>
+
+
+<div id="p-seq" class="panel"><div class="card"><h2>Sequence tools</h2>
+<textarea id="sq" placeholder="Paste DNA, RNA or protein (FASTA ok)"></textarea>
+<div class="btns" style="margin-top:8px"><button data-a="info">Info + GC%</button><button data-a="rc">Reverse complement</button><button data-a="comp">Complement</button><button data-a="tr">Translate 3 frames</button><button data-a="orf">Find ORFs</button></div>
+<div class="grid" style="margin-top:8px"><label>Min ORF length (aa)<input id="orfmin" type="number" value="30"></label></div>
+<div class="out" id="sqo"></div></div></div>
+
+<div id="p-prot" class="panel"><div class="card"><h2>Protein calculator</h2>
+<textarea id="ps" placeholder="Paste protein sequence (FASTA ok)"></textarea>
+<div class="btns" style="margin-top:8px"><button class="primary" id="pgo">Calculate</button></div>
+<div class="out" id="po"></div></div></div>
+
+<div id="p-lab" class="panel">
+<div class="card"><h2>Dilution (C1·V1 = C2·V2)</h2><div class="hint">Leave exactly one box empty. Use consistent units.</div>
+<div class="grid"><label>C1<input id="d1" type="number" step="any"></label><label>V1<input id="d2" type="number" step="any"></label><label>C2<input id="d3" type="number" step="any"></label><label>V2<input id="d4" type="number" step="any"></label></div>
+<button data-l="dil">Solve</button><div class="out" id="dilo"></div></div>
+<div class="card"><h2>Mass / molarity</h2><div class="hint">mass (mg) = conc (mM) × volume (mL) × MW (g/mol) / 1000. Leave one empty.</div>
+<div class="grid"><label>MW (g/mol)<input id="m1" type="number" step="any"></label><label>Conc (mM)<input id="m2" type="number" step="any"></label><label>Volume (mL)<input id="m3" type="number" step="any"></label><label>Mass (mg)<input id="m4" type="number" step="any"></label></div>
+<button data-l="mol">Solve</button><div class="out" id="molo"></div></div>
+<div class="card"><h2>A280 concentration</h2>
+<div class="grid"><label>A280<input id="a1" type="number" step="any"></label><label>ε (M⁻¹cm⁻¹)<input id="a2" type="number" step="any"></label><label>MW (Da)<input id="a3" type="number" step="any"></label><label>Path (cm)<input id="a4" type="number" step="any" value="1"></label></div>
+<div class="btns"><button data-l="a280">Calculate</button><button id="afill">Fill ε, MW from Protein tab</button></div><div class="out" id="a280o"></div></div>
+<div class="card"><h2>Buffer (Henderson–Hasselbalch)</h2>
+<div class="grid"><label>Target pH<input id="b1" type="number" step="any"></label><label>pKa<input id="b2" type="number" step="any"></label><label>Total buffer (mM)<input id="b3" type="number" step="any"></label><label>Volume (mL)<input id="b4" type="number" step="any"></label></div>
+<button data-l="buf">Calculate</button><div class="out" id="bufo"></div></div>
+</div>
+
+<script src="3Dmol-min.js"></script>
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)};
+  var status=$('status'), viewer=null, hasModel=false, spinning=false, ligOn=true, labels=[];
+  function say(t){status.textContent=t}
+  // ---- IndexedDB store for offline structures ----
+  var dbp=new Promise(function(res,rej){
+    try{var q=indexedDB.open('pv',1);
+      q.onupgradeneeded=function(){q.result.createObjectStore('s',{keyPath:'name'})};
+      q.onsuccess=function(){res(q.result)};q.onerror=function(){rej(q.error)};
+    }catch(e){rej(e)}
+  });
+  function dbDo(mode,fn){return dbp.then(function(db){return new Promise(function(res,rej){
+    var t=db.transaction('s',mode),st=t.objectStore('s'),r=fn(st);
+    t.oncomplete=function(){res(r&&r.result)};t.onerror=function(){rej(t.error)}})})}
+  function saveStruct(name,fmt,data){
+    return dbDo('readwrite',function(st){st.put({name:name,fmt:fmt,data:data,t:Date.now()})}).then(refreshSaved).catch(function(){});
+  }
+  function getStruct(name){return dbDo('readonly',function(st){return st.get(name)}).catch(function(){return null})}
+  function refreshSaved(){
+    return dbDo('readonly',function(st){return st.getAll()}).then(function(all){
+      var sel=$('saved');sel.innerHTML='<option value="">Saved ('+(all||[]).length+')…</option>';
+      (all||[]).sort(function(a,b){return b.t-a.t}).forEach(function(o){
+        var op=document.createElement('option');op.value=o.name;op.textContent=o.name;sel.appendChild(op)});
+    }).catch(function(){});
+  }
+  function updNet(){$('net').textContent=navigator.onLine?'● online':'● offline'}
+  window.addEventListener('online',updNet);window.addEventListener('offline',updNet);updNet();
+  if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(function(){})}
+
+  if(typeof $3Dmol==='undefined'){say('Could not load the 3Dmol.js library. Check your connection.');return}
+  viewer=$3Dmol.createViewer($('viewer'),{backgroundColor:getComputedStyle(document.body).backgroundColor});
+  var rq=0;function fit(){if(rq)return;rq=requestAnimationFrame(function(){rq=0;try{viewer.resize();viewer.render()}catch(e){}})}
+  window.addEventListener('resize',fit);
+
+  function colorSpec(){
+    var c=$('color').value;
+    if(c==='spectrum')return {color:'spectrum'};
+    if(c==='chain')return {colorscheme:'chain'};
+    if(c==='ss')return {colorscheme:'ssJmol'};
+    if(c==='element')return {colorscheme:'Jmol'};
+    if(c==='plddt'){
+      return {colorfunc:function(a){var b=a.b;
+        if(b>=90)return 0x0053d6; if(b>=70)return 0x65cbf3;
+        if(b>=50)return 0xffdb13; return 0xff7d45;}};
+    }
+  }
+  function apply(){
+    if(!hasModel)return;
+    var s=$('style').value, col=colorSpec();
+    viewer.removeAllSurfaces();
+    viewer.setStyle({},{});
+    var prot={hetflag:false};
+    if(s==='cartoon'||s==='surface'){
+      var cs=Object.assign({},col);
+      viewer.setStyle(prot,{cartoon:cs});
+    }else{
+      var o={};o[s]=Object.assign({},col);
+      viewer.setStyle(prot,o);
+    }
+    if(ligOn){
+      viewer.addStyle({hetflag:true,not:{resn:['HOH','WAT']}},{stick:{colorscheme:'greenCarbon',radius:0.25}});
+    }
+    if(s==='surface'){
+      viewer.addSurface($3Dmol.SurfaceType.VDW,{opacity:0.85,color:undefined,colorscheme:$('color').value==='chain'?'chain':undefined,colorfunc:col.colorfunc},{hetflag:false});
+    }
+    if(m2){var o2={};o2[s==='surface'?'cartoon':s]={color:'#f59e0b'};viewer.setStyle({model:1,hetflag:false},o2)}
+    viewer.setClickable({},true,onPick);
+    viewer.setHoverable({},true,
+      function(a,v){ if(!a.label){a.label=viewer.addLabel(a.resn+' '+a.resi+' ('+a.chain+')',{position:a,backgroundColor:'#000',fontColor:'#fff',backgroundOpacity:0.7,fontSize:12});}},
+      function(a){ if(a.label){viewer.removeLabel(a.label);delete a.label;}});
+    viewer.render();
+  }
+
+  function show(data,fmt,name,skipSave){
+    if(!skipSave)saveStruct(name,fmt,data);
+    viewer.clear();m2=false;pick=[];
+    viewer.addModel(data,fmt);
+    hasModel=true;
+    apply();
+    viewer.zoomTo();
+    viewer.render();
+    var m=viewer.getModel(), atoms=m.selectedAtoms({}), ch={};
+    atoms.forEach(function(a){ch[a.chain]=1});
+    say(name+' · '+atoms.length+' atoms · chains: '+Object.keys(ch).join(', '));
+  }
+
+  function fetchText(url){
+    return fetch(url).then(function(r){if(!r.ok)throw new Error(r.status);return r.text()});
+  }
+
+  $('goPdb').onclick=function(){
+    var id=$('pdb').value.trim().toUpperCase();
+    if(!id){say('Enter a PDB ID');return}
+    say('Loading '+id+'…');
+    (navigator.onLine?Promise.resolve(null):getStruct(id)).then(function(o){if(o){show(o.data,o.fmt,id,true);return 'done'}
+    return fetchText('https://files.rcsb.org/download/'+id+'.pdb')
+      .then(function(t){show(t,'pdb',id)})
+      .catch(function(){
+        return fetchText('https://files.rcsb.org/download/'+id+'.cif').then(function(t){show(t,'cif',id)});
+      })})
+      .catch(function(e){getStruct(id).then(function(o){if(o)show(o.data,o.fmt,id,true);else say('Could not load '+id+' ('+e.message+'). Go online once to download it.')})});
+  };
+  $('goAf').onclick=function(){
+    var id=$('uni').value.trim().toUpperCase();
+    if(!id){say('Enter a UniProt accession, e.g. P37840');return}
+    say('Loading AlphaFold model for '+id+'…');
+    fetchText('https://alphafold.ebi.ac.uk/files/AF-'+id+'-F1-model_v4.pdb')
+      .then(function(t){$('color').value='plddt';show(t,'pdb','AF-'+id)})
+      .catch(function(e){say('No AlphaFold model found for '+id+' ('+e.message+')')});
+  };
+  $('file').onchange=function(e){
+    var f=e.target.files[0]; if(!f)return;
+    var ext=f.name.split('.').pop().toLowerCase();
+    var fmt={pdb:'pdb',ent:'pdb',cif:'cif',mmcif:'cif',sdf:'sdf',mol2:'mol2',xyz:'xyz'}[ext]||'pdb';
+    var r=new FileReader();
+    r.onload=function(){show(r.result,fmt,f.name)};
+    r.readAsText(f);
+  };
+  $('saved').onchange=function(){var n=this.value;if(!n)return;getStruct(n).then(function(o){if(o)show(o.data,o.fmt,o.name,true)})};
+  refreshSaved();
+  $('style').onchange=apply;
+  $('color').onchange=apply;
+  $('lig').onclick=function(){ligOn=!ligOn;this.classList.toggle('on',ligOn);apply()};
+  $('lig').classList.add('on');
+  $('spin').onclick=function(){spinning=!spinning;this.classList.toggle('on',spinning);viewer.spin(spinning?'y':false)};
+  $('reset').onclick=function(){viewer.zoomTo();viewer.render()};
+  $('shot').onclick=function(){
+    var a=document.createElement('a');a.href=viewer.pngURI();a.download='protein.png';a.click();
+  };
+  $('pdb').addEventListener('keydown',function(e){if(e.key==='Enter')$('goPdb').click()});
+  $('uni').addEventListener('keydown',function(e){if(e.key==='Enter')$('goAf').click()});
+
+
+  // ================= Biology tools =================
+  var m2=false,meas=false,pick=[];
+  function f(x,d){return isFinite(x)?(+x).toFixed(d):'–'}
+  document.querySelectorAll('#nav button').forEach(function(b){b.onclick=function(){
+    document.body.dataset.t=b.dataset.t;
+    document.querySelectorAll('#nav button').forEach(function(x){x.classList.toggle('on',x===b)});
+    if(b.dataset.t==='v')fit()}});
+
+  // ---- structure tools ----
+  function desc(a){return a.resn+a.resi+':'+a.chain+' '+a.atom}
+  function onPick(a){
+    if(!meas)return;
+    pick.push(a);
+    if(pick.length<2){say('Atom 1: '+desc(a)+' · tap a second atom');return}
+    var p=pick[0],q=pick[1],d=Math.sqrt(Math.pow(p.x-q.x,2)+Math.pow(p.y-q.y,2)+Math.pow(p.z-q.z,2));
+    viewer.addCylinder({start:{x:p.x,y:p.y,z:p.z},end:{x:q.x,y:q.y,z:q.z},radius:0.08,color:'yellow',dashed:true,fromCap:1,toCap:1});
+    viewer.addLabel(d.toFixed(2)+' Å',{position:{x:(p.x+q.x)/2,y:(p.y+q.y)/2,z:(p.z+q.z)/2},backgroundColor:'#000',fontColor:'#fff',fontSize:13,backgroundOpacity:0.75});
+    viewer.render();say(desc(p)+' ↔ '+desc(q)+' = '+d.toFixed(2)+' Å');pick=[];
+  }
+  $('meas').onclick=function(){meas=!meas;this.classList.toggle('on',meas);pick=[];say(meas?'Measure on: tap two atoms':'Measure off')};
+  $('mclr').onclick=function(){viewer.removeAllShapes();viewer.removeAllLabels();pick=[];viewer.render()};
+  $('file2').onchange=function(e){
+    var fl=e.target.files[0];if(!fl)return;
+    if(!hasModel){say('Load a first structure, then add a second');return}
+    var ext=fl.name.split('.').pop().toLowerCase(),fmt=(ext==='cif'||ext==='mmcif')?'cif':'pdb',r=new FileReader();
+    r.onload=function(){
+      if(m2)viewer.removeModel(viewer.getModel(1));
+      viewer.addModel(r.result,fmt);m2=true;apply();viewer.zoomTo();viewer.render();
+      say('Second structure loaded (orange). Tap Align to superimpose.');
+    };
+    r.readAsText(fl);
+  };
+  function eig4(M){
+    var V=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],i,j,k;
+    for(var it=0;it<80;it++){
+      var p=0,q=1,mx=0;
+      for(i=0;i<4;i++)for(j=i+1;j<4;j++)if(Math.abs(M[i][j])>mx){mx=Math.abs(M[i][j]);p=i;q=j}
+      if(mx<1e-12)break;
+      var th=(M[q][q]-M[p][p])/(2*M[p][q]),t=(th>=0?1:-1)/(Math.abs(th)+Math.sqrt(th*th+1)),c=1/Math.sqrt(t*t+1),sn=t*c,a,b;
+      for(k=0;k<4;k++){a=M[k][p];b=M[k][q];M[k][p]=c*a-sn*b;M[k][q]=sn*a+c*b}
+      for(k=0;k<4;k++){a=M[p][k];b=M[q][k];M[p][k]=c*a-sn*b;M[q][k]=sn*a+c*b}
+      for(k=0;k<4;k++){a=V[k][p];b=V[k][q];V[k][p]=c*a-sn*b;V[k][q]=sn*a+c*b}
+    }
+    var bi=0;for(i=1;i<4;i++)if(M[i][i]>M[bi][bi])bi=i;
+    return {val:M[bi][bi],vec:[V[0][bi],V[1][bi],V[2][bi],V[3][bi]]};
+  }
+  function kabsch(P,Q){ // rotation+translation moving Q onto P
+    var n=P.length,i,x,y,cp=[0,0,0],cq=[0,0,0];
+    for(i=0;i<n;i++){cp[0]+=P[i].x;cp[1]+=P[i].y;cp[2]+=P[i].z;cq[0]+=Q[i].x;cq[1]+=Q[i].y;cq[2]+=Q[i].z}
+    for(x=0;x<3;x++){cp[x]/=n;cq[x]/=n}
+    var S=[[0,0,0],[0,0,0],[0,0,0]],e=0;
+    for(i=0;i<n;i++){
+      var a=[P[i].x-cp[0],P[i].y-cp[1],P[i].z-cp[2]],b=[Q[i].x-cq[0],Q[i].y-cq[1],Q[i].z-cq[2]];
+      for(x=0;x<3;x++)for(y=0;y<3;y++)S[x][y]+=b[x]*a[y];
+      e+=a[0]*a[0]+a[1]*a[1]+a[2]*a[2]+b[0]*b[0]+b[1]*b[1]+b[2]*b[2];
+    }
+    var N=[[S[0][0]+S[1][1]+S[2][2],S[1][2]-S[2][1],S[2][0]-S[0][2],S[0][1]-S[1][0]],
+           [S[1][2]-S[2][1],S[0][0]-S[1][1]-S[2][2],S[0][1]+S[1][0],S[2][0]+S[0][2]],
+           [S[2][0]-S[0][2],S[0][1]+S[1][0],-S[0][0]+S[1][1]-S[2][2],S[1][2]+S[2][1]],
+           [S[0][1]-S[1][0],S[2][0]+S[0][2],S[1][2]+S[2][1],-S[0][0]-S[1][1]+S[2][2]]];
+    var E=eig4(N),w=E.vec[0],X=E.vec[1],Y=E.vec[2],Z=E.vec[3];
+    var R=[[w*w+X*X-Y*Y-Z*Z,2*(X*Y-w*Z),2*(X*Z+w*Y)],[2*(X*Y+w*Z),w*w-X*X+Y*Y-Z*Z,2*(Y*Z-w*X)],[2*(X*Z-w*Y),2*(Y*Z+w*X),w*w-X*X-Y*Y+Z*Z]];
+    return {R:R,cp:cp,cq:cq,rmsd:Math.sqrt(Math.max(0,(e-2*E.val)/n))};
+  }
+  $('align').onclick=function(){
+    if(!m2){say('Load a second structure first');return}
+    var A=viewer.getModel(0).selectedAtoms({atom:'CA'}),B=viewer.getModel(1).selectedAtoms({atom:'CA'}),mb={},pa=[],pb=[],how='by residue number';
+    B.forEach(function(a){mb[a.chain+':'+a.resi]=a});
+    A.forEach(function(a){var b=mb[a.chain+':'+a.resi];if(b){pa.push(a);pb.push(b)}});
+    if(pa.length<3){pa=[];pb=[];how='by order (numbering differs)';var n=Math.min(A.length,B.length);for(var i=0;i<n;i++){pa.push(A[i]);pb.push(B[i])}}
+    if(pa.length<3){say('Not enough CA atoms to align');return}
+    var k=kabsch(pa,pb),R=k.R;
+    viewer.getModel(1).selectedAtoms({}).forEach(function(a){
+      var x=a.x-k.cq[0],y=a.y-k.cq[1],z=a.z-k.cq[2];
+      a.x=R[0][0]*x+R[0][1]*y+R[0][2]*z+k.cp[0];
+      a.y=R[1][0]*x+R[1][1]*y+R[1][2]*z+k.cp[1];
+      a.z=R[2][0]*x+R[2][1]*y+R[2][2]*z+k.cp[2];
+    });
+    viewer.removeAllShapes();viewer.removeAllLabels();
+    apply();viewer.zoomTo();viewer.render();
+    say('Aligned on '+pa.length+' CA atoms ('+how+') · RMSD '+k.rmsd.toFixed(2)+' Å');
+  };
+
+  // ---- sequence tools ----
+  var CT='FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG',BS='TCAG';
+  function seqIn(id){return $(id).value.replace(/^>.*$/mg,'').replace(/[^A-Za-z*]/g,'').toUpperCase()}
+  function codon(c){var i=BS.indexOf(c[0]),j=BS.indexOf(c[1]),k=BS.indexOf(c[2]);return(i<0||j<0||k<0)?'X':CT[i*16+j*4+k]}
+  function tr(d,fr){var p='';for(var i=fr;i+3<=d.length;i+=3)p+=codon(d.substr(i,3));return p}
+  function comp(d){var m={A:'T',T:'A',G:'C',C:'G',N:'N'};return d.split('').map(function(c){return m[c]||'N'}).join('')}
+  function rcomp(d){return comp(d).split('').reverse().join('')}
+  function wrap(t){return t.replace(/(.{60})/g,'$1\n')}
+  document.querySelectorAll('[data-a]').forEach(function(b){b.onclick=function(){
+    var d=seqIn('sq'),o=$('sqo'),a=b.dataset.a;
+    if(!d){o.textContent='Paste a sequence first.';return}
+    var isP=/[EFILPQ*]/.test(d)&&!/^[ACGTUN]+$/.test(d);
+    if(isP&&a!=='info'){o.textContent='This looks like a protein sequence. Use the Protein tab, or paste DNA/RNA.';return}
+    d=d.replace(/U/g,'T');
+    if(a==='info'){
+      if(isP){o.textContent='Protein, length '+d.length+' aa. Use the Protein tab for properties.';return}
+      var c={A:0,C:0,G:0,T:0},n=0;d.split('').forEach(function(x){if(c[x]!==undefined)c[x]++;n++});
+      var gc=c.G+c.C,tm=n<14?2*(c.A+c.T)+4*gc:64.9+41*(gc-16.4)/n;
+      o.textContent='Length: '+n+' nt\nGC: '+f(100*gc/n,1)+'%\nA '+c.A+'  C '+c.C+'  G '+c.G+'  T/U '+c.T+'\nTm (rough, primers): '+f(tm,1)+' °C';
+    }else if(a==='rc')o.textContent=wrap(rcomp(d));
+    else if(a==='comp')o.textContent=wrap(comp(d));
+    else if(a==='tr'){var t='';for(var fr=0;fr<3;fr++)t+='Frame +'+(fr+1)+':\n'+wrap(tr(d,fr))+'\n\n';
+      var r=rcomp(d);for(fr=0;fr<3;fr++)t+='Frame -'+(fr+1)+':\n'+wrap(tr(r,fr))+'\n\n';o.textContent=t}
+    else if(a==='orf'){
+      var mn=+$('orfmin').value||30,L=d.length,res=[];
+      [[d,1],[rcomp(d),-1]].forEach(function(z){
+        for(var fr=0;fr<3;fr++){var p=tr(z[0],fr),st=-1;
+          for(var i=0;i<=p.length;i++){
+            if(st<0&&p[i]==='M')st=i;
+            if(i===p.length||p[i]==='*'){
+              if(st>=0&&i-st>=mn){var s0=fr+3*st,e0=fr+3*i+(i<p.length?3:0);
+                res.push({s:z[1]>0?s0+1:L-e0+1,e:z[1]>0?e0:L-s0,st:z[1]>0?'+':'-',fr:fr+1,n:i-st,p:p.substr(st,i-st)})}
+              st=-1;
+            }
+          }
+        }
+      });
+      res.sort(function(a,b){return b.n-a.n});
+      o.textContent=res.length?res.map(function(r){return r.st+' frame '+r.fr+' · nt '+r.s+'–'+r.e+' · '+r.n+' aa\n'+wrap(r.p)}).join('\n\n'):'No ORFs ≥ '+mn+' aa (ATG to stop).';
+    }
+  }});
+
+  // ---- protein calculator ----
+  var MS={G:57.0519,A:71.0788,S:87.0782,P:97.1167,V:99.1326,T:101.1051,C:103.1388,L:113.1594,I:113.1594,N:114.1038,D:115.0886,Q:128.1307,K:128.1741,E:129.1155,M:131.1926,H:137.1411,F:147.1766,R:156.1875,Y:163.1760,W:186.2132};
+  var KD={A:1.8,R:-4.5,N:-3.5,D:-3.5,C:2.5,Q:-3.5,E:-3.5,G:-0.4,H:-3.2,I:4.5,L:3.8,K:-3.9,M:1.9,F:2.8,P:-1.6,S:-0.8,T:-0.7,W:-0.9,Y:-1.3,V:4.2};
+  var lastProt=null;
+  function charge(c,ph){
+    var q=1/(1+Math.pow(10,ph-8.6))-1/(1+Math.pow(10,3.6-ph));
+    q+=c.K/(1+Math.pow(10,ph-10.8))+c.R/(1+Math.pow(10,ph-12.5))+c.H/(1+Math.pow(10,ph-6.5));
+    q-=c.D/(1+Math.pow(10,3.9-ph))+c.E/(1+Math.pow(10,4.1-ph))+c.C/(1+Math.pow(10,8.5-ph))+c.Y/(1+Math.pow(10,10.1-ph));
+    return q;
+  }
+  $('pgo').onclick=function(){
+    var s=seqIn('ps').replace(/[^ACDEFGHIKLMNPQRSTVWY]/g,''),o=$('po');
+    if(s.length<2){o.textContent='Paste a protein sequence first.';return}
+    var c={},mw=18.01524,gv=0,i;
+    for(i=0;i<s.length;i++){c[s[i]]=(c[s[i]]||0)+1;mw+=MS[s[i]];gv+=KD[s[i]]}
+    ['C','D','E','H','K','R','W','Y'].forEach(function(k){c[k]=c[k]||0});
+    var lo=0,hi=14;for(i=0;i<60;i++){var mid=(lo+hi)/2;if(charge(c,mid)>0)lo=mid;else hi=mid}
+    var pI=(lo+hi)/2,red=c.W*5500+c.Y*1490,ox=red+Math.floor(c.C/2)*125;
+    lastProt={mw:mw,ext:ox};
+    var comp=Object.keys(c).sort().map(function(k){return k+' '+c[k]+' ('+f(100*c[k]/s.length,1)+'%)'}).join('\n');
+    o.textContent='Length: '+s.length+' aa\nMW: '+f(mw,2)+' Da ('+f(mw/1000,2)+' kDa)\npI: '+f(pI,2)+'\nCharge at pH 7.4: '+f(charge(c,7.4),1)+'\nε280 (all Cys reduced): '+red+' M⁻¹cm⁻¹\nε280 (all Cys as cystines): '+ox+' M⁻¹cm⁻¹\nAbs 0.1% (1 mg/mL): '+f(ox/mw,3)+'\nGRAVY: '+f(gv/s.length,3)+'\nTotal Trp '+c.W+', Tyr '+c.Y+', Cys '+c.C+'\n\nComposition:\n'+comp;
+  };
+
+  // ---- lab calculators ----
+  function nv(id){var v=$(id).value;return v===''?NaN:parseFloat(v)}
+  function solve4(ids,fn,out,unit){
+    var v=ids.map(nv),bl=v.map(isNaN),n=bl.filter(Boolean).length,o=$(out);
+    if(n!==1){o.textContent='Leave exactly one box empty.';return}
+    var i=bl.indexOf(true),r=fn(v,i);o.textContent=(unit[i])+' = '+f(r,4);
+  }
+  function labA(k){
+    if(k==='dil')solve4(['d1','d2','d3','d4'],function(v,i){return i===0?v[2]*v[3]/v[1]:i===1?v[2]*v[3]/v[0]:i===2?v[0]*v[1]/v[3]:v[0]*v[1]/v[2]},'dilo',['C1','V1','C2','V2']);
+    if(k==='mol')solve4(['m1','m2','m3','m4'],function(v,i){return i===0?v[3]*1000/(v[1]*v[2]):i===1?v[3]*1000/(v[0]*v[2]):i===2?v[3]*1000/(v[0]*v[1]):v[1]*v[2]*v[0]/1000},'molo',['MW (g/mol)','Conc (mM)','Volume (mL)','Mass (mg)']);
+    if(k==='a280'){var A=nv('a1'),e=nv('a2'),m=nv('a3'),l=nv('a4'),o=$('a280o');
+      if([A,e,m,l].some(isNaN)){o.textContent='Fill all four boxes.';return}
+      o.textContent='Concentration: '+f(A*m/(e*l),4)+' mg/mL  =  '+f(1e6*A/(e*l),2)+' µM'}
+    if(k==='buf'){var ph=nv('b1'),pk=nv('b2'),t=nv('b3'),vol=nv('b4'),o2=$('bufo');
+      if([ph,pk,t].some(isNaN)){o2.textContent='Fill pH, pKa and total buffer.';return}
+      var r=Math.pow(10,ph-pk),base=t*r/(1+r),acid=t/(1+r);
+      o2.textContent='Base form: '+f(base,3)+' mM\nAcid form: '+f(acid,3)+' mM\nBase:acid ratio = '+f(r,3)+(isNaN(vol)?'':'\nFor '+vol+' mL: base '+f(base*vol/1000,4)+' mmol, acid '+f(acid*vol/1000,4)+' mmol')}
+  }
+  document.querySelectorAll('[data-l]').forEach(function(b){b.onclick=function(){labA(b.dataset.l)}});
+  $('afill').onclick=function(){
+    if(!lastProt){$('a280o').textContent='Run the Protein tab first.';return}
+    $('a2').value=lastProt.ext;$('a3').value=lastProt.mw.toFixed(1);
+  };
+
+
+  var narrow=window.matchMedia('(max-width:820px)').matches;
+  function setCtl(open){$('ctl').classList.toggle('closed',!open);$('stbar').classList.toggle('closed',!open);$('tog').classList.toggle('on',open);setTimeout(fit,50)}
+  $('tog').onclick=function(){setCtl($('ctl').classList.contains('closed'))};
+  if(narrow)setCtl(false);
+  ['goPdb','goAf'].forEach(function(i){$(i).addEventListener('click',function(){if(narrow)setCtl(false)})});
+  $('file').addEventListener('change',function(){if(narrow)setCtl(false)});
+  say('Ready. Load a PDB ID, AlphaFold model, or open a file.');
+  if(navigator.onLine)$('goPdb').click();
+})();
+</script>
+</body>
+</html>
